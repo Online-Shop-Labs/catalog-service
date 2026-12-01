@@ -28,6 +28,7 @@ pipeline {
         stage('Unit Tests') {
             steps {
                 echo 'Installing dependencies and running PyTest'
+
                 sh '''
                     docker run --rm \
                       -v "$WORKSPACE:/app" \
@@ -45,16 +46,23 @@ pipeline {
                 script {
                     def scannerHome = tool 'CartNova-SonarScanner'
 
-                    withSonarQubeEnv('CartNova-SonarQube') {
-                        sh """
-                            "${scannerHome}/bin/sonar-scanner" \
-                              -Dsonar.projectKey=cartnova-catalog-service \
-                              -Dsonar.projectName="CartNova Catalog Service" \
-                              -Dsonar.sources=app \
-                              -Dsonar.tests=tests \
-                              -Dsonar.python.version=3.12 \
-                              -Dsonar.sourceEncoding=UTF-8
-                        """
+                    withCredentials([
+                        string(
+                            credentialsId: 'cartnova-sonar-token',
+                            variable: 'SONAR_TOKEN'
+                        )
+                    ]) {
+                        withSonarQubeEnv('CartNova-SonarQube') {
+                            sh """
+                                "${scannerHome}/bin/sonar-scanner" \
+                                  -Dsonar.projectKey=cartnova-catalog-service \
+                                  -Dsonar.projectName="CartNova Catalog Service" \
+                                  -Dsonar.sources=app \
+                                  -Dsonar.tests=tests \
+                                  -Dsonar.python.version=3.12 \
+                                  -Dsonar.sourceEncoding=UTF-8
+                            """
+                        }
                     }
                 }
             }
