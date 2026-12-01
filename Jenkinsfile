@@ -249,7 +249,6 @@ users:
 EOF
 
                         chmod 600 "$KUBECONFIG_FILE"
-
                         export KUBECONFIG="$KUBECONFIG_FILE"
 
                         echo "Checking Kubernetes authentication..."
@@ -257,7 +256,8 @@ EOF
                         kubectl auth can-i get deployments \
                           --namespace "$K8S_NAMESPACE"
 
-                        kubectl get namespace "$K8S_NAMESPACE"
+                        kubectl get pods \
+                          --namespace "$K8S_NAMESPACE"
 
                         echo "Kubernetes authentication successful."
                     '''
