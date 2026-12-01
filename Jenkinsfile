@@ -5,15 +5,25 @@ pipeline {
     options {
         timestamps()
         disableConcurrentBuilds()
-        buildDiscarder(logRotator(
-            numToKeepStr: '20',
-            artifactNumToKeepStr: '10'
-        ))
+        buildDiscarder(
+            logRotator(
+                numToKeepStr: '20',
+                artifactNumToKeepStr: '10'
+            )
+        )
     }
 
     environment {
         SERVICE_NAME = 'catalog-service'
-        IMAGE_NAME = 'cartnova/catalog-service'
+
+        AWS_DEFAULT_REGION = 'ap-south-2'
+
+        ECR_REGISTRY = '687159378885.dkr.ecr.ap-south-2.amazonaws.com'
+
+        ECR_REPOSITORY = 'cartnova/catalog-service'
+
+        ECR_IMAGE = '687159378885.dkr.ecr.ap-south-2.amazonaws.com/cartnova/catalog-service'
+
         IMAGE_TAG = "${BUILD_NUMBER}"
     }
 
@@ -31,6 +41,8 @@ pipeline {
                 echo 'Installing dependencies and running PyTest'
 
                 sh '''
+                    set -eu
+
                     docker run --rm \
                       -v "$WORKSPACE:/app" \
                       -w /app \
@@ -53,36 +65,11 @@ pipeline {
                             variable: 'SONAR_TOKEN'
                         )
                     ]) {
-
                         withSonarQubeEnv('CartNova-SonarQube') {
-
-                            sh '''
-                                echo "=============================================="
-                                echo " Validating Jenkins SonarQube Credential"
-                                echo "=============================================="
-
-                                if [ -z "$SONAR_TOKEN" ]; then
-                                    echo "ERROR: SONAR_TOKEN is empty."
-                                    exit 1
-                                fi
-
-                                curl --silent --show-error --fail \
-                                  --user "$SONAR_TOKEN:" \
-                                  http://127.0.0.1:9000/api/authentication/validate
-
-                                echo ""
-                                echo "SonarQube authentication validation completed."
-                            '''
-
                             sh """
-                                echo "=============================================="
-                                echo " Running SonarQube Scanner"
-                                echo "=============================================="
-
                                 "${scannerHome}/bin/sonar-scanner" \
                                   -Dsonar.projectKey=cartnova-catalog-service \
                                   -Dsonar.projectName="CartNova Catalog Service" \
-                                  -Dsonar.projectVersion=1.0 \
                                   -Dsonar.sources=app \
                                   -Dsonar.tests=tests \
                                   -Dsonar.python.version=3.12 \
@@ -96,8 +83,6 @@ pipeline {
 
         stage('Quality Gate') {
             steps {
-                echo 'Waiting for SonarQube Quality Gate result'
-
                 timeout(time: 5, unit: 'MINUTES') {
                     script {
                         def qualityGate = waitForQualityGate()
@@ -114,9 +99,11 @@ pipeline {
 
         stage('Trivy Filesystem Scan') {
             steps {
-                echo 'Scanning source code and configuration files with Trivy'
+                echo 'Scanning source code with Trivy'
 
                 sh '''
+                    set -eu
+
                     trivy fs \
                       --scanners vuln,secret,misconfig \
                       --severity HIGH,CRITICAL \
@@ -131,9 +118,10 @@ pipeline {
                 echo 'Building CartNova Catalog Service Docker image'
 
                 sh '''
-                    docker build \
-                      -t ${IMAGE_NAME}:${IMAGE_TAG} \
-                      -t ${IMAGE_NAME}:build-${BUILD_NUMBER} \
+                    set -eu
+
+                    docker build --pull \
+                      -t "$ECR_IMAGE:$IMAGE_TAG" \
                       .
                 '''
             }
@@ -141,36 +129,93 @@ pipeline {
 
         stage('Trivy Image Scan') {
             steps {
-                echo 'Scanning the built Docker image with Trivy'
+                echo 'Scanning Docker image for vulnerabilities'
 
                 sh '''
+                    set -eu
+
                     trivy image \
                       --scanners vuln,secret \
                       --severity HIGH,CRITICAL \
                       --format table \
-                      ${IMAGE_NAME}:${IMAGE_TAG}
+                      "$ECR_IMAGE:$IMAGE_TAG"
                 '''
             }
         }
+
+        stage('AWS ECR Login and Push') {
+            steps {
+                echo 'Authenticating with AWS ECR and pushing Docker image'
+
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'cartnova-aws-credentials',
+                        usernameVariable: 'AWS_ACCESS_KEY_ID',
+                        passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
+                        set +x
+                        umask 077
+
+                        ECR_PASSWORD_FILE="$(mktemp)"
+
+                        cleanup() {
+                            rm -f "$ECR_PASSWORD_FILE"
+                            docker logout "$ECR_REGISTRY" >/dev/null 2>&1 || true
+                        }
+
+                        trap cleanup EXIT
+
+                        echo "Checking AWS identity..."
+
+                        aws sts get-caller-identity
+
+                        echo "Generating temporary ECR authentication token..."
+
+                        aws ecr get-login-password \
+                          --region "$AWS_DEFAULT_REGION" \
+                          > "$ECR_PASSWORD_FILE"
+
+                        echo "Logging in to Amazon ECR..."
+
+                        docker login \
+                          --username AWS \
+                          --password-stdin "$ECR_REGISTRY" \
+                          < "$ECR_PASSWORD_FILE"
+
+                        echo "Pushing image: $ECR_IMAGE:$IMAGE_TAG"
+
+                        docker push "$ECR_IMAGE:$IMAGE_TAG"
+
+                        echo "Docker image successfully pushed to ECR."
+                    '''
+                }
+            }
+        }
+
     }
 
     post {
         success {
-            echo '=============================================='
-            echo ' CARTNOVA CATALOG SERVICE PIPELINE SUCCESS'
-            echo '=============================================='
-            echo 'Unit Tests: Passed'
-            echo 'SonarQube Analysis: Completed'
-            echo 'Quality Gate: Passed'
-            echo 'Trivy Scans: Completed'
-            echo 'Docker Build: Completed'
+            echo '''
+            ==========================================
+            CARTNOVA CATALOG SERVICE PIPELINE SUCCESS
+            ==========================================
+            Unit Tests: Passed
+            SonarQube Analysis: Completed
+            Quality Gate: Passed
+            Trivy Scans: Completed
+            Docker Build: Completed
+            AWS ECR Push: Completed
+            ==========================================
+            '''
+            echo "ECR Image: ${ECR_IMAGE}:${IMAGE_TAG}"
         }
 
         failure {
-            echo '=============================================='
-            echo ' CARTNOVA CATALOG SERVICE PIPELINE FAILED'
-            echo '=============================================='
-            echo 'Check the failed stage in the Jenkins console output.'
+            echo 'Catalog Service pipeline failed. Check the failed stage logs.'
         }
 
         always {
