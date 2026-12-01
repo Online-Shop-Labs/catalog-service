@@ -18,6 +18,7 @@ pipeline {
     }
 
     stages {
+
         stage('Checkout') {
             steps {
                 echo 'Checking out CartNova Catalog Service source code'
@@ -52,11 +53,36 @@ pipeline {
                             variable: 'SONAR_TOKEN'
                         )
                     ]) {
+
                         withSonarQubeEnv('CartNova-SonarQube') {
+
+                            sh '''
+                                echo "=============================================="
+                                echo " Validating Jenkins SonarQube Credential"
+                                echo "=============================================="
+
+                                if [ -z "$SONAR_TOKEN" ]; then
+                                    echo "ERROR: SONAR_TOKEN is empty."
+                                    exit 1
+                                fi
+
+                                curl --silent --show-error --fail \
+                                  --user "$SONAR_TOKEN:" \
+                                  http://127.0.0.1:9000/api/authentication/validate
+
+                                echo ""
+                                echo "SonarQube authentication validation completed."
+                            '''
+
                             sh """
+                                echo "=============================================="
+                                echo " Running SonarQube Scanner"
+                                echo "=============================================="
+
                                 "${scannerHome}/bin/sonar-scanner" \
                                   -Dsonar.projectKey=cartnova-catalog-service \
                                   -Dsonar.projectName="CartNova Catalog Service" \
+                                  -Dsonar.projectVersion=1.0 \
                                   -Dsonar.sources=app \
                                   -Dsonar.tests=tests \
                                   -Dsonar.python.version=3.12 \
@@ -70,6 +96,8 @@ pipeline {
 
         stage('Quality Gate') {
             steps {
+                echo 'Waiting for SonarQube Quality Gate result'
+
                 timeout(time: 5, unit: 'MINUTES') {
                     script {
                         def qualityGate = waitForQualityGate()
@@ -86,7 +114,7 @@ pipeline {
 
         stage('Trivy Filesystem Scan') {
             steps {
-                echo 'Scanning source code with Trivy'
+                echo 'Scanning source code and configuration files with Trivy'
 
                 sh '''
                     trivy fs \
@@ -110,16 +138,39 @@ pipeline {
                 '''
             }
         }
+
+        stage('Trivy Image Scan') {
+            steps {
+                echo 'Scanning the built Docker image with Trivy'
+
+                sh '''
+                    trivy image \
+                      --scanners vuln,secret \
+                      --severity HIGH,CRITICAL \
+                      --format table \
+                      ${IMAGE_NAME}:${IMAGE_TAG}
+                '''
+            }
+        }
     }
 
     post {
         success {
-            echo 'Catalog Service pipeline completed successfully.'
-            echo 'Tests, SonarQube analysis, Quality Gate, Trivy scan and Docker build completed.'
+            echo '=============================================='
+            echo ' CARTNOVA CATALOG SERVICE PIPELINE SUCCESS'
+            echo '=============================================='
+            echo 'Unit Tests: Passed'
+            echo 'SonarQube Analysis: Completed'
+            echo 'Quality Gate: Passed'
+            echo 'Trivy Scans: Completed'
+            echo 'Docker Build: Completed'
         }
 
         failure {
-            echo 'Catalog Service pipeline failed. Check the stage logs.'
+            echo '=============================================='
+            echo ' CARTNOVA CATALOG SERVICE PIPELINE FAILED'
+            echo '=============================================='
+            echo 'Check the failed stage in the Jenkins console output.'
         }
 
         always {
