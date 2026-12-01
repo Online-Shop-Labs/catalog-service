@@ -2,10 +2,6 @@
 pipeline {
     agent any
 
-    tools {
-        sonarQube 'CartNova-SonarScanner'
-    }
-
     options {
         timestamps()
         disableConcurrentBuilds()
@@ -22,7 +18,6 @@ pipeline {
     }
 
     stages {
-
         stage('Checkout') {
             steps {
                 echo 'Checking out CartNova Catalog Service source code'
@@ -33,7 +28,6 @@ pipeline {
         stage('Unit Tests') {
             steps {
                 echo 'Installing dependencies and running PyTest'
-
                 sh '''
                     docker run --rm \
                       -v "$WORKSPACE:/app" \
@@ -48,16 +42,20 @@ pipeline {
             steps {
                 echo 'Running SonarQube source code analysis'
 
-                withSonarQubeEnv('CartNova-SonarQube') {
-                    sh '''
-                        sonar-scanner \
-                          -Dsonar.projectKey=cartnova-catalog-service \
-                          -Dsonar.projectName="CartNova Catalog Service" \
-                          -Dsonar.sources=app \
-                          -Dsonar.tests=tests \
-                          -Dsonar.python.version=3.12 \
-                          -Dsonar.sourceEncoding=UTF-8
-                    '''
+                script {
+                    def scannerHome = tool 'CartNova-SonarScanner'
+
+                    withSonarQubeEnv('CartNova-SonarQube') {
+                        sh """
+                            "${scannerHome}/bin/sonar-scanner" \
+                              -Dsonar.projectKey=cartnova-catalog-service \
+                              -Dsonar.projectName="CartNova Catalog Service" \
+                              -Dsonar.sources=app \
+                              -Dsonar.tests=tests \
+                              -Dsonar.python.version=3.12 \
+                              -Dsonar.sourceEncoding=UTF-8
+                        """
+                    }
                 }
             }
         }
@@ -80,7 +78,7 @@ pipeline {
 
         stage('Trivy Filesystem Scan') {
             steps {
-                echo 'Scanning source code and dependencies with Trivy'
+                echo 'Scanning source code with Trivy'
 
                 sh '''
                     trivy fs \
@@ -109,6 +107,7 @@ pipeline {
     post {
         success {
             echo 'Catalog Service pipeline completed successfully.'
+            echo 'Tests, SonarQube analysis, Quality Gate, Trivy scan and Docker build completed.'
         }
 
         failure {
