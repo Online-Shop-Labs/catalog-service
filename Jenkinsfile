@@ -2,6 +2,10 @@
 pipeline {
     agent any
 
+    tools {
+        sonarQube 'CartNova-SonarScanner'
+    }
+
     options {
         timestamps()
         disableConcurrentBuilds()
@@ -40,6 +44,40 @@ pipeline {
             }
         }
 
+        stage('SonarQube Analysis') {
+            steps {
+                echo 'Running SonarQube source code analysis'
+
+                withSonarQubeEnv('CartNova-SonarQube') {
+                    sh '''
+                        sonar-scanner \
+                          -Dsonar.projectKey=cartnova-catalog-service \
+                          -Dsonar.projectName="CartNova Catalog Service" \
+                          -Dsonar.sources=app \
+                          -Dsonar.tests=tests \
+                          -Dsonar.python.version=3.12 \
+                          -Dsonar.sourceEncoding=UTF-8
+                    '''
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    script {
+                        def qualityGate = waitForQualityGate()
+
+                        if (qualityGate.status != 'OK') {
+                            error "SonarQube Quality Gate failed: ${qualityGate.status}"
+                        }
+
+                        echo 'SonarQube Quality Gate passed.'
+                    }
+                }
+            }
+        }
+
         stage('Trivy Filesystem Scan') {
             steps {
                 echo 'Scanning source code and dependencies with Trivy'
@@ -71,7 +109,6 @@ pipeline {
     post {
         success {
             echo 'Catalog Service pipeline completed successfully.'
-            echo 'Tests passed, security scan completed, and Docker image built.'
         }
 
         failure {
