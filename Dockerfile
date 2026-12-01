@@ -6,11 +6,14 @@ ENV PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-# Install dependencies first for better Docker layer caching
+# Install updated Python build tools and dependencies
 COPY requirements.txt .
 
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
+RUN python -m pip install --no-cache-dir --upgrade \
+        pip \
+        "setuptools>=78.1.1" \
+        wheel \
+    && python -m pip install --no-cache-dir -r requirements.txt
 
 # Copy application source
 COPY app/ ./app/
